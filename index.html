@@ -45,9 +45,10 @@
       <label>品目<select id="item"></select></label>
       <label>項目<select id="measure"></select></label>
       <label>表示<select id="mode">
-        <option value="monthly">月次</option>
+        <option value="monthly">月ごと</option>
+        <option value="annual_sum">年合計</option>
+        <option value="annual_avg">年毎の月平均</option>
         <option value="ma12">12か月移動平均</option>
-        <option value="annual">年次</option>
       </select></label>
       <label>期間<select id="range">
         <option value="0">全期間（1989–）</option>
@@ -61,7 +62,7 @@
   </section>
   <div class="notes">
     <p><strong>出典</strong>: 経済産業省「生産動態統計調査」を加工して作成。2007年以降は年報時系列表（Excel）および月報、1989〜2006年は年報PDF（資源統計年報／鉄鋼・非鉄金属・金属製品統計年報）から抽出・検証したものです。最新月は速報値の場合があります（製品の生産・出荷販売数量/金額・月末在庫のみ）。</p>
-    <p><strong>分類の注意</strong>: 1989〜1998年は青銅製品が独立し銅（棒）・銅（線）も別掲、1999年の調査票改正で製品「受入」が出現、2002年に青銅製品が「その他の伸銅製品」へ統合されています。その他（板・条）・（棒・線）と集計の一部は構成品目からの算出値です。原材料の月末在庫は1995〜1999年の原表に項目がありません。金額は千円換算、すず以下の原材料はkg単位です。年次表示はフロー項目が暦年合計、在庫・従事者数・生産能力は12月値です。</p>
+    <p><strong>分類の注意</strong>: 1989〜1998年は青銅製品が独立し銅（棒）・銅（線）も別掲、1999年の調査票改正で製品「受入」が出現、2002年に青銅製品が「その他の伸銅製品」へ統合されています。その他（板・条）・（棒・線）と集計の一部は構成品目からの算出値です。原材料の月末在庫は1995〜1999年の原表に項目がありません。金額は千円換算、すず以下の原材料はkg単位です。年合計表示はフロー項目が暦年合計、在庫・従事者数・生産能力は12月値です。年毎の月平均はその年の月次値の平均です（速報年など12か月に満たない年は公表済み月のみで計算）。</p>
     <p><strong>データダウンロード</strong>: <a href="data/shindo_monthly_wide.csv">月次CSV（横持ち）</a> ／ <a href="data/shindo_items.csv">系列辞書CSV</a></p>
   </div>
 </main>
@@ -144,21 +145,25 @@ function draw(){
       const w=series[key].slice(i-11,i+1);
       return w.some(v=>v==null)?null:w.reduce((a,b)=>a+b,0)/12;
     });
-  }else if(mode==='annual'){
+  }else if(mode.startsWith('annual')){
     const isStock=mc==='G'||(sec==='原材料'&&mc==='C')||sec==='労務'||sec==='生産能力';
     const byYear={};
     months.forEach((ym,i)=>{
       const y=ym.slice(0,4),v=series[key][i];
       if(v==null)return;
-      if(isStock){if(ym.slice(4)==='12')byYear[y]=v;}
-      else byYear[y]=(byYear[y]||0)+v;
+      const e=byYear[y]||(byYear[y]={sum:0,n:0,dec:null});
+      e.sum+=v;e.n++;if(ym.slice(4)==='12')e.dec=v;
     });
     labels=Object.keys(byYear).sort().map(y=>y+'年');
-    vals=labels.map(l=>byYear[l.slice(0,4)]);
+    vals=labels.map(l=>{
+      const e=byYear[l.slice(0,4)];
+      if(mode==='annual_avg')return e.sum/e.n;
+      return isStock?e.dec:e.sum;
+    });
   }
   const range=+$('range').value;
-  if(range&&mode!=='annual'){labels=labels.slice(-range);vals=vals.slice(-range);}
-  if(range&&mode==='annual'){const yrs=range/12;labels=labels.slice(-yrs);vals=vals.slice(-yrs);}
+  if(range&&!mode.startsWith('annual')){labels=labels.slice(-range);vals=vals.slice(-range);}
+  if(range&&mode.startsWith('annual')){const yrs=range/12;labels=labels.slice(-yrs);vals=vals.slice(-yrs);}
   chart.setOption({
     title:{text:`${meta.item_name} ${meta.measure_name}`,left:'center',textStyle:{fontSize:15}},
     tooltip:{trigger:'axis',valueFormatter:v=>v==null?'—':fmt(v)+' '+meta.unit},
