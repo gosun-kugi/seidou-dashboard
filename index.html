@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>伸銅品統計ダッシュボード | 経産省生産動態統計 1989–2026</title>
+<meta name="description" content="経済産業省・生産動態統計（伸銅製品、調査票9050）の月次データを1989年からインタラクティブに表示するダッシュボード。">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<style>
+  :root{--bg:#f7f7f5;--card:#fff;--ink:#1a1a1a;--muted:#666;--accent:#b87333;--border:#e2e0dc}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;background:var(--bg);color:var(--ink)}
+  header{background:#26221f;color:#fff;padding:20px 16px}
+  header h1{margin:0 0 4px;font-size:20px}
+  header p{margin:0;font-size:13px;color:#cfc8c0}
+  main{max-width:1080px;margin:0 auto;padding:16px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:16px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+  .card .label{font-size:12px;color:var(--muted)}
+  .card .value{font-size:26px;font-weight:700;margin:2px 0}
+  .card .sub{font-size:12px;color:var(--muted)}
+  .up{color:#1a7f37}.down{color:#c0392b}
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px}
+  .controls{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:8px}
+  .controls label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+  select{font-size:14px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#fff;max-width:220px}
+  #chart{width:100%;height:480px}
+  #stats{font-size:13px;color:var(--muted);margin-top:6px}
+  .notes{font-size:12.5px;color:var(--muted);line-height:1.7;margin-top:16px}
+  .notes a{color:var(--accent)}
+  footer{font-size:12px;color:var(--muted);text-align:center;padding:20px}
+  @media(max-width:640px){#chart{height:360px}.card .value{font-size:22px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>伸銅品統計ダッシュボード</h1>
+  <p>経済産業省 生産動態統計（非鉄金属製品月報・伸銅製品、調査票9050）月次データ 1989年1月〜</p>
+</header>
+<main>
+  <section class="cards" id="cards"></section>
+  <section class="panel">
+    <div class="controls">
+      <label>区分<select id="section"></select></label>
+      <label>品目<select id="item"></select></label>
+      <label>項目<select id="measure"></select></label>
+      <label>表示<select id="mode">
+        <option value="monthly">月次</option>
+        <option value="ma12">12か月移動平均</option>
+        <option value="annual">年次</option>
+      </select></label>
+      <label>期間<select id="range">
+        <option value="0">全期間（1989–）</option>
+        <option value="240">直近20年</option>
+        <option value="120">直近10年</option>
+        <option value="60">直近5年</option>
+      </select></label>
+    </div>
+    <div id="chart"></div>
+    <div id="stats"></div>
+  </section>
+  <div class="notes">
+    <p><strong>出典</strong>: 経済産業省「生産動態統計調査」。2007年以降は年報時系列表（Excel）および月報、1989〜2006年は年報PDF（資源統計年報／鉄鋼・非鉄金属・金属製品統計年報）から抽出・検証したものです。最新月は速報値の場合があります（製品の生産・出荷販売数量/金額・月末在庫のみ）。</p>
+    <p><strong>分類の注意</strong>: 1989〜1998年は青銅製品が独立し銅（棒）・銅（線）も別掲、1999年の調査票改正で製品「受入」が出現、2002年に青銅製品が「その他の伸銅製品」へ統合されています。その他（板・条）・（棒・線）と集計の一部は構成品目からの算出値です。原材料の月末在庫は1995〜1999年の原表に項目がありません。金額は千円換算、すず以下の原材料はkg単位です。年次表示はフロー項目が暦年合計、在庫・従事者数・生産能力は12月値です。</p>
+    <p><strong>データダウンロード</strong>: <a href="data/shindo_monthly_wide.csv">月次CSV（横持ち）</a> ／ <a href="data/shindo_items.csv">系列辞書CSV</a></p>
+  </div>
+</main>
+<footer>伸銅品統計ダッシュボード — 経産省生産動態統計に基づく個人作成ページ</footer>
+<script>
+const $=id=>document.getElementById(id);
+const fmt=n=>n==null?'—':Math.round(n).toLocaleString('ja-JP');
+let months=[],series={},items=[];
+const STOCK=new Set(['G']); // 年次で12月値を取る項目（製品G月末在庫ほかは下で判定）
+
+async function load(){
+  const [csvText,itemsJson]=await Promise.all([
+    fetch('data/shindo_monthly_wide.csv').then(r=>r.text()),
+    fetch('data/items.json').then(r=>r.json())
+  ]);
+  items=itemsJson;
+  const lines=csvText.replace(/^\uFEFF/,'').trim().split(/\r?\n/);
+  const head=lines[0].split(',');
+  head.slice(1).forEach(k=>series[k]=[]);
+  for(const line of lines.slice(1)){
+    const cols=line.split(',');
+    months.push(cols[0]);
+    head.slice(1).forEach((k,i)=>series[k].push(cols[i+1]===''?null:+cols[i+1]));
+  }
+  buildCards(); buildControls(); draw();
+}
+function latest(key){
+  const v=series[key];let i=v.length-1;
+  while(i>=0&&v[i]==null)i--;
+  return i<0?null:{i,ym:months[i],value:v[i],yoy:(i>=12&&v[i-12])?v[i]/v[i-12]-1:null};
+}
+function ymLabel(ym){return ym.slice(0,4)+'年'+(+ym.slice(4))+'月'}
+function buildCards(){
+  const defs=[['T000_A','伸銅品合計 生産'],['T000_D','伸銅品合計 出荷販売数量'],['T000_G','伸銅品合計 月末在庫']];
+  $('cards').innerHTML=defs.map(([k,label])=>{
+    const L=latest(k);if(!L)return'';
+    const yoy=L.yoy==null?'':`<span class="${L.yoy>=0?'up':'down'}">${L.yoy>=0?'+':''}${(L.yoy*100).toFixed(1)}%</span> 前年同月比`;
+    return `<div class="card"><div class="label">${label}（${ymLabel(L.ym)}）</div><div class="value">${fmt(L.value)} t</div><div class="sub">${yoy}</div></div>`;
+  }).join('');
+}
+function uniq(arr){return[...new Set(arr)]}
+function fill(sel,values,labelFn){
+  sel.innerHTML=values.map(v=>`<option value="${v}">${labelFn?labelFn(v):v}</option>`).join('');
+}
+function buildControls(){
+  fill($('section'),uniq(items.map(i=>i.section)));
+  $('section').value='製品';
+  syncItems();
+  $('section').onchange=syncItems;
+  $('item').onchange=syncMeasures;
+  ['measure','mode','range'].forEach(id=>$(id).onchange=draw);
+}
+function syncItems(){
+  const sec=$('section').value;
+  const codes=uniq(items.filter(i=>i.section===sec).map(i=>i.item_code));
+  const name=c=>items.find(i=>i.section===sec&&i.item_code===c).item_name;
+  fill($('item'),codes,c=>name(c));
+  if(sec==='製品')$('item').value='T000';
+  syncMeasures();
+}
+function syncMeasures(){
+  const sec=$('section').value,code=$('item').value;
+  const ms=items.filter(i=>i.section===sec&&i.item_code===code);
+  fill($('measure'),ms.map(i=>i.measure_code),c=>ms.find(i=>i.measure_code===c).measure_name);
+  if(ms.some(i=>i.measure_code==='A'))$('measure').value='A';
+  draw();
+}
+const chart=echarts.init($('chart'));
+window.addEventListener('resize',()=>chart.resize());
+function draw(){
+  const sec=$('section').value,code=$('item').value,mc=$('measure').value;
+  const meta=items.find(i=>i.section===sec&&i.item_code===code&&i.measure_code===mc);
+  if(!meta)return;
+  const key=code+'_'+mc;
+  let labels=months.map(ymLabel),vals=series[key].slice();
+  const mode=$('mode').value;
+  if(mode==='ma12'){
+    vals=vals.map((_,i)=>{
+      if(i<11)return null;
+      const w=series[key].slice(i-11,i+1);
+      return w.some(v=>v==null)?null:w.reduce((a,b)=>a+b,0)/12;
+    });
+  }else if(mode==='annual'){
+    const isStock=mc==='G'||(sec==='原材料'&&mc==='C')||sec==='労務'||sec==='生産能力';
+    const byYear={};
+    months.forEach((ym,i)=>{
+      const y=ym.slice(0,4),v=series[key][i];
+      if(v==null)return;
+      if(isStock){if(ym.slice(4)==='12')byYear[y]=v;}
+      else byYear[y]=(byYear[y]||0)+v;
+    });
+    labels=Object.keys(byYear).sort().map(y=>y+'年');
+    vals=labels.map(l=>byYear[l.slice(0,4)]);
+  }
+  const range=+$('range').value;
+  if(range&&mode!=='annual'){labels=labels.slice(-range);vals=vals.slice(-range);}
+  if(range&&mode==='annual'){const yrs=range/12;labels=labels.slice(-yrs);vals=vals.slice(-yrs);}
+  chart.setOption({
+    title:{text:`${meta.item_name} ${meta.measure_name}`,left:'center',textStyle:{fontSize:15}},
+    tooltip:{trigger:'axis',valueFormatter:v=>v==null?'—':fmt(v)+' '+meta.unit},
+    grid:{left:70,right:20,top:50,bottom:70},
+    xAxis:{type:'category',data:labels,boundaryGap:false,axisLabel:{hideOverlap:true}},
+    yAxis:{type:'value',scale:true,axisLabel:{formatter:v=>fmt(v)}},
+    dataZoom:[{type:'inside'},{type:'slider',height:22,bottom:18}],
+    series:[{type:'line',data:vals,showSymbol:false,smooth:false,
+      lineStyle:{width:1.6,color:'#b87333'},areaStyle:{color:'rgba(184,115,51,.12)'},
+      connectNulls:false}]
+  },true);
+  const L=latest(key);
+  const nums=vals.filter(v=>v!=null);
+  $('stats').textContent=L?`最新: ${ymLabel(L.ym)} ${fmt(L.value)} ${meta.unit}`+
+    (L.yoy!=null?`（前年同月比 ${L.yoy>=0?'+':''}${(L.yoy*100).toFixed(1)}%）`:'')+
+    (nums.length?` ／ 表示期間の最大 ${fmt(Math.max(...nums))}・最小 ${fmt(Math.min(...nums))} ${meta.unit}`:'')+
+    (meta.era_notes?` ／ ${meta.era_notes}`:''):'';
+}
+load();
+</script>
+</body>
+</html>
